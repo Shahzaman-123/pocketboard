@@ -5,7 +5,9 @@ freehand on every slide, and present fullscreen on any screen, projector or
 phone. English-only UI. Colour identity: deep ink navy + amber.
 
 **Status: Day 2 of 4 (27 Dec 2026). Frontend wired to the Worker + D1 API
-with local fallback. Not deployed yet — deploy is the next step, no live
+with local fallback. Worker + D1 deployed to Cloudflare 27 Dec, but the
+workers.dev subdomain toggle is still off (dashboard Google verification
+pending), so there is no public live URL yet —
 URL yet.**
 
 ## Run it

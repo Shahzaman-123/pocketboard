@@ -8,12 +8,10 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
-# Day 2 deploy steps (not done Day 1):
-#   wrangler d1 create pocketboard
-#   wrangler d1 execute pocketboard --file=schema.sql --remote
-# then uncomment and fill database_id, and set FIREBASE_* vars if using
-# Google sign-in. Add the workers.dev domain to Firebase authorized domains.
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "pocketboard"
-# database_id = "<filled at deploy time>"
+# D1 created + schema applied 27 Dec 2026 (Day 2). FIREBASE_* vars are set
+# on the Worker at deploy time from .env (gitignored). The workers.dev
+# domain still needs adding to Firebase authorized domains.
+[[d1_databases]]
+binding = "DB"
+database_name = "pocketboard"
+database_id = "39f03045-cd13-4efe-8292-694e11ca4338"
