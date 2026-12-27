@@ -1,0 +1,133 @@
+# PocketBoard
+
+A carryable smart board as software: create presentation boards, draw
+freehand on every slide, and present fullscreen on any screen, projector or
+phone. English-only UI. Colour identity: deep ink navy + amber.
+
+**Status: Day 2 of 4 (27 Dec 2026). Frontend wired to the Worker + D1 API
+with local fallback. Not deployed yet — deploy is the next step, no live
+URL yet.**
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:5181
+npm run build      # production build into dist/
+npm run preview    # http://localhost:4181
+npm run verify     # logic test suite (scripts/verify.mjs)
+node scripts/test-worker.mjs   # Worker API tests vs in-memory fake D1
+```
+
+Headless QA (needs `playwright-core` + a Chromium; run preview first):
+`node scripts/headless-qa.mjs` — Day 1 run: 17/17 passed.
+
+## What works (Day 1 core + Day 2 wiring)
+
+- Real URL routing (react-router): `/`, `/login`, `/signup`, `/dashboard`,
+  `/boards`, `/board/:id`, `/board/:id/present`, `/settings`. No hash
+  routing; refresh stays on the page (verified headless, incl. deep routes).
+- Owner signs up with their own email; first account = owner, later accounts
+  = viewer (limited: own boards only, no JSON backup/restore). No seeded or
+  demo login, no backdoor. A demo board is seeded only **after** signup.
+- Local accounts: salted PBKDF2-SHA256 password hashing (WebCrypto),
+  persistent 30-day session surviving refresh/reopen.
+- Firebase Auth wiring for Google sign-in + email verification via
+  `VITE_FIREBASE_*` env (see `.env.example`) or the Worker's
+  `/api/auth/config`. Unconfigured = honest "not connected" message; email
+  accounts keep working. To connect: create a Firebase project, enable
+  Google + Email/Password, fill `.env`, add the deployed domain to Firebase
+  authorized domains.
+- Boards library: create, search, duplicate, delete (confirm dialog).
+- Slide editor: title/body/bullets, add/duplicate/delete/reorder slides,
+  per-slide freehand whiteboard (pen colours, width, eraser, undo, clear;
+  mouse + touch; strokes stored normalised 0–1 so any screen replays them).
+- Present mode: fullscreen button, ←/→ arrow keys, slide counter, drawings
+  rendered on the slide.
+- Export: printable standalone HTML per board (browser Print → PDF), JSON
+  backup + restore in Settings (owner only).
+- Assistant: floating chat answering from your own board data offline
+  (counts, titles, how-tos). Optional owner Groq key in Settings for live
+  answers — stored only in the browser, never in code or backups.
+- Dashboard totals reconcile with the library (boards/slides/strokes).
+- **Server sync (Day 2):** the frontend probes `/api/health` once; when the
+  Worker + D1 API answers with `db: true`, signup/login go server-first
+  (server 409/401 errors shown as-is, never a silent local duplicate),
+  Google sign-in exchanges the Firebase ID token at `/api/auth/firebase`,
+  a live server cookie restores the session via `/api/auth/me`, and boards
+  merge on login (union by id, server wins conflicts, local-only boards
+  uploaded, demo seeded only when both sides are empty). Edits push in the
+  background (600 ms debounce, POST/PUT/DELETE diffed against the
+  last-synced snapshot); server ids are mapped to stable local ids so
+  routes never change mid-edit. The header and Settings show the sync
+  state: "Synced to cloud" / "Sync pending" / "Local only". With no server
+  (local preview, offline) everything falls back to the Day 1 localStorage
+  behaviour unchanged.
+
+## Backend (written Day 1, wired Day 2, deploy pending)
+
+`worker.js` + `schema.sql` + `wrangler.toml`: Cloudflare Worker serving the
+SPA (`not_found_handling = "single-page-application"`) plus a D1 shared-DB
+API — `/api/health`, `/api/auth/config|signup|login|firebase|me|logout`,
+owner-isolated `/api/boards` CRUD (another user's board = 404), PBKDF2
+passwords, hashed session tokens (HttpOnly cookie + Bearer), Firebase RS256
+JWKS verification when `FIREBASE_*` vars are set, rate limiting, payload
+validation. The frontend now calls this API whenever it is reachable (see
+Server sync above). Deploy (D1 create + schema, workers.dev, Firebase vars
++ authorized domain, GitHub push) is still pending.
+
+## QA evidence
+
+Day 2 (27 Dec 2026):
+
+- `npm run verify` — **83 passed, 0 failed** (Day 1's 69 plus merge/diff
+  sync-logic checks: union, server-wins, local-only, created/changed/
+  deleted diff, timestamp-only touches ignored).
+- `node scripts/test-worker.mjs` — **45 passed, 0 failed**: real Worker
+  fetch handler vs in-memory fake D1 — health/config, owner then viewer
+  signup, duplicate 409, wrong-password 401, `/me` via cookie + Bearer,
+  boards CRUD, cross-user 404 on GET/PUT/DELETE, validation 400s, logout
+  invalidates the session. No network, no real credentials.
+- Store↔Worker sync simulation (throwaway harness, fake D1 + localStorage
+  shim) — **16/16**: server signup seeds + uploads demo, duplicate 409,
+  create/edit/delete propagate without id churn, sign-out kills the server
+  session, second-device login pulls boards with no demo reseed, cookie
+  session restore.
+- `npm run build` — succeeds; JS 370.90 KB / gzip 100.51 KB, CSS 5.68 KB.
+- Headless Chromium against `vite preview` (local-fallback mode) —
+  **17/17**, console clean. This caught and fixed a sign-out race: the
+  local session now clears synchronously before the server logout call.
+
+Day 1 (26 Dec 2026): verify 69/69, headless 17/17 (landing, protected
+redirect, signup→owner dashboard, demo seeded, deep-route refresh +
+session, create/draw/present, backup, assistant, sign-out/in).
+
+## Honest gaps
+
+- Not deployed yet; no live URL, no Cloudflare/GitHub push (deploy is the
+  next step, outside this wiring task). Server sync is therefore proven
+  against a fake D1, not yet against live D1.
+- Google sign-in/email verification untested live (needs the deployed
+  domain in Firebase authorized domains); code path, token exchange and
+  not-connected state are in place.
+- An account created local-only before deploy cannot sign in once the
+  server is reachable (server 401 is shown); signing up with the same
+  email on the server carries its local boards across via the merge.
+- Offline edits to a board that also changed on the server lose to the
+  server version at next login merge (server-wins by design).
+- Groq live path untested (needs owner's own key; offline path tested).
+- Export HTML notes stroke counts instead of rendering drawings as images.
+- No staff invites/sharing yet; viewer role is account isolation only.
+
+## Day 3–4 plan
+
+- **Day 3:** Deploy (D1 + schema, workers.dev toggle, Firebase vars +
+  authorized domain, GitHub push), live Google sign-in + verification
+  test, cross-account isolation test on the live API, export drawings as
+  embedded SVG/PNG, slide thumbnails, mobile layout polish.
+- **Day 3:** QA hardening — cross-account isolation test on live API,
+  export drawings as embedded SVG/PNG, slide thumbnails, keyboard shortcuts
+  in editor, mobile layout polish, error/empty states audit.
+- **Day 4:** Full QA gate re-run on the live URL (deep-route refresh,
+  session, CRUD by use, numbers reconcile, console clean, secrets scan),
+  Sketchly logo + favicon, completion report with live links.

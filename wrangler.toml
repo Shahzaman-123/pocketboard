@@ -1,0 +1,19 @@
+name = "pocketboard"
+compatibility_date = "2026-12-01"
+main = "worker.js"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Day 2 deploy steps (not done Day 1):
+#   wrangler d1 create pocketboard
+#   wrangler d1 execute pocketboard --file=schema.sql --remote
+# then uncomment and fill database_id, and set FIREBASE_* vars if using
+# Google sign-in. Add the workers.dev domain to Firebase authorized domains.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "pocketboard"
+# database_id = "<filled at deploy time>"

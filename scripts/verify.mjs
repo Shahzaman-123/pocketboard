@@ -1,0 +1,194 @@
+// PocketBoard Day 1 verification: real logic tests, no mocks of our own code.
+// Run: node scripts/verify.mjs   (exit 1 on any failure)
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  hashPassword, verifyPassword, isValidEmail, escapeHtml, createBoard, createSlide, demoBoard,
+  validateBoardInput, addSlide, duplicateSlide, deleteSlide, moveSlide, updateSlide,
+  duplicateBoard, searchBoards, createStroke, addPoint, addStroke, undoStroke, clearStrokes,
+  totals, exportBoardHtml, exportBackupJson, parseBackupJson, assistantAnswer,
+} from '../src/lib/core.js';
+import { validateBoardPayload, hashPassword as workerHash, verifyPassword as workerVerify } from '../worker.js';
+import { mergeBoards, diffBoards, boardFingerprint, syncStatusLabel } from '../src/lib/api.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+let pass = 0, fail = 0;
+const ok = (name, cond) => { if (cond) { pass++; console.log('  ok  ' + name); } else { fail++; console.log('FAIL  ' + name); } };
+const eq = (name, a, b) => ok(`${name} (${JSON.stringify(a)} === ${JSON.stringify(b)})`, a === b);
+
+// --- Auth hashing ---
+{
+  const { hash, salt } = await hashPassword('correct horse battery');
+  ok('hash is pbkdf2 format', hash.startsWith('pbkdf2$100000$'));
+  ok('salt is 16 bytes hex', /^[0-9a-f]{32}$/.test(salt));
+  ok('correct password verifies', await verifyPassword('correct horse battery', salt, hash));
+  ok('wrong password rejected', !(await verifyPassword('wrong password', salt, hash)));
+  const again = await hashPassword('correct horse battery');
+  ok('random salt => different hash', again.hash !== hash && again.salt !== salt);
+  ok('empty salt rejected', !(await verifyPassword('x', '', hash)));
+  const w = await workerHash('worker-pass-123');
+  ok('worker hash verifies with worker verify', await workerVerify('worker-pass-123', w.salt, w.hash));
+  ok('worker rejects wrong password', !(await workerVerify('nope', w.salt, w.hash)));
+  ok('core and worker hashing interop (same algorithm)', await verifyPassword('worker-pass-123', w.salt, w.hash));
+}
+ok('valid email accepted', isValidEmail('owner@example.com'));
+ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b') && !isValidEmail(''));
+
+// --- Board / slide CRUD model ---
+{
+  let board = createBoard({ title: '  Pitch  ' });
+  eq('title trimmed', board.title, 'Pitch');
+  eq('new board has 1 slide', board.slides.length, 1);
+  eq('empty title rejected', validateBoardInput({ title: '  ' }), 'Give the board a title.');
+  eq('good title accepted', validateBoardInput({ title: 'Ok' }), null);
+
+  const r1 = addSlide(board, board.slides[0].id); board = r1.board;
+  eq('add slide => 2', board.slides.length, 2);
+  eq('added slide is second', board.slides[1].id, r1.slideId);
+  board = updateSlide(board, r1.slideId, { title: 'Second', bullets: ['a', 'b'] });
+  eq('update slide title', board.slides[1].title, 'Second');
+  eq('update slide bullets', board.slides[1].bullets.join(','), 'a,b');
+  const dup = duplicateSlide(board, r1.slideId); board = dup.board;
+  eq('duplicate slide => 3', board.slides.length, 3);
+  eq('duplicate title marked copy', board.slides[2].title, 'Second (copy)');
+  ok('duplicate gets new id', dup.slideId !== r1.slideId);
+  board = moveSlide(board, board.slides[2].id, -1);
+  eq('move up reorders', board.slides[1].title, 'Second (copy)');
+  board = moveSlide(board, board.slides[0].id, -1);
+  eq('move past start is no-op', board.slides[0].title, 'Untitled slide');
+  board = deleteSlide(board, board.slides[0].id);
+  eq('delete slide => 2', board.slides.length, 2);
+  const single = createBoard({ title: 'One' });
+  eq('last slide cannot be deleted', deleteSlide(single, single.slides[0].id).slides.length, 1);
+
+  const copy = duplicateBoard(board);
+  ok('duplicate board new id', copy.id !== board.id);
+  ok('duplicate board slides new ids', copy.slides.every((s, i) => s.id !== board.slides[i].id));
+  eq('duplicate board title', copy.title, 'Pitch (copy)');
+
+  const demo = demoBoard();
+  eq('demo board slides', demo.slides.length, 3);
+  eq('search finds by slide title', searchBoards([board, demo], 'pocket').length, 1);
+  eq('search empty query returns all', searchBoards([board, demo], '').length, 2);
+  eq('search no match', searchBoards([board, demo], 'zzzz').length, 0);
+}
+
+// --- Canvas stroke model ---
+{
+  let slide = createSlide({ title: 'Draw' });
+  let stroke = createStroke({ color: '#f5a623', width: 4 });
+  stroke = addPoint(stroke, 0.1, 0.2); stroke = addPoint(stroke, 1.5, -0.5);
+  eq('points clamp to 0..1', `${stroke.points[1].x},${stroke.points[1].y}`, '1,0');
+  slide = addStroke(slide, stroke);
+  eq('stroke added', slide.strokes.length, 1);
+  slide = addStroke(slide, createStroke({ eraser: true }));
+  eq('empty stroke ignored', slide.strokes.length, 1);
+  slide = addStroke(slide, addPoint(createStroke({ eraser: true }), 0.5, 0.5));
+  eq('eraser stroke added', slide.strokes.length, 2);
+  ok('eraser flag kept', slide.strokes[1].eraser === true);
+  slide = undoStroke(slide);
+  eq('undo removes last stroke', slide.strokes.length, 1);
+  slide = clearStrokes(slide);
+  eq('clear removes all strokes', slide.strokes.length, 0);
+}
+
+// --- Totals reconcile ---
+{
+  const a = createBoard({ title: 'A', slides: [createSlide(), createSlide()] });
+  const b = demoBoard();
+  a.slides[0] = addStroke(a.slides[0], addPoint(createStroke(), 0.2, 0.2));
+  const t = totals([a, b]);
+  eq('totals boards', t.boards, 2);
+  eq('totals slides = sum', t.slides, a.slides.length + b.slides.length);
+  eq('totals drawings', t.drawings, 1);
+  eq('totals empty', totals([]).slides, 0);
+}
+
+// --- Export escaping + backup round-trip ---
+{
+  const evil = createBoard({
+    title: '<script>alert(1)</script>',
+    description: '"><img src=x onerror=alert(2)>',
+    slides: [createSlide({ title: '<b>Hi</b>', body: 'a & b', bullets: ['<li>fake</li>'] })],
+  });
+  const html = exportBoardHtml(evil);
+  ok('export escapes script title', !html.includes('<script>alert(1)</script>') && html.includes('&lt;script&gt;'));
+  ok('export escapes attribute injection', !html.includes('onerror=alert(2)>'));
+  ok('export escapes bullets', html.includes('&lt;li&gt;fake&lt;/li&gt;'));
+  eq('escapeHtml quotes', escapeHtml(`"'&<>`), '&quot;&#39;&amp;&lt;&gt;');
+
+  const backup = exportBackupJson([evil], 'owner@example.com');
+  const restored = parseBackupJson(backup);
+  eq('backup round-trip count', restored.length, 1);
+  eq('backup round-trip title', restored[0].title, evil.title);
+  ok('restore assigns fresh ids', restored[0].id !== evil.id);
+  let threw = false; try { parseBackupJson('{"app":"Other","boards":[]}'); } catch { threw = true; }
+  ok('foreign backup rejected', threw);
+}
+
+// --- Offline assistant from board data ---
+{
+  const boards = [demoBoard(), createBoard({ title: 'Sales Pitch' })];
+  ok('assistant counts boards', assistantAnswer('how many boards do I have?', boards).includes('2 board'));
+  ok('assistant counts slides', assistantAnswer('how many slides total?', boards).includes('4 slide'));
+  ok('assistant lists titles', assistantAnswer('list my boards', boards).includes('Sales Pitch'));
+  ok('assistant explains present', assistantAnswer('how do I present?', boards).toLowerCase().includes('arrow'));
+  ok('assistant knows a named board', assistantAnswer('tell me about Sales Pitch', boards).includes('1 slide'));
+}
+
+// --- Worker payload validation ---
+{
+  eq('worker rejects empty title', validateBoardPayload({ title: '', slides: [{}] }).error, 'Give the board a title.');
+  ok('worker rejects zero slides', Boolean(validateBoardPayload({ title: 'X', slides: [] }).error));
+  ok('worker accepts valid board', Boolean(validateBoardPayload({ title: 'X', slides: [{ title: 'S', bullets: ['a'], strokes: [] }] }).value));
+  ok('worker rejects oversized bullets', Boolean(validateBoardPayload({ title: 'X', slides: [{ title: 'S', bullets: Array(31).fill('a') }] }).error));
+}
+
+// --- Day 2 sync merge / diff (pure logic from lib/api.js) ---
+{
+  const localA = createBoard({ id: 'a', title: 'Local A' });
+  const localB = createBoard({ id: 'b', title: 'Local B (stale)' });
+  const serverB = createBoard({ id: 'b', title: 'Server B (fresh)' });
+  const serverC = createBoard({ id: 'c', title: 'Server C' });
+  const { boards, localOnly } = mergeBoards([localA, localB], [serverB, serverC]);
+  eq('merge union count', boards.length, 3);
+  eq('merge server wins on conflict', boards.find((b) => b.id === 'b').title, 'Server B (fresh)');
+  eq('merge keeps local-only board', boards.find((b) => b.id === 'a').title, 'Local A');
+  eq('merge keeps server-only board', boards.find((b) => b.id === 'c').title, 'Server C');
+  eq('merge localOnly lists only unuploaded', localOnly.map((b) => b.id).join(','), 'a');
+  eq('merge both empty', mergeBoards([], []).boards.length, 0);
+  eq('merge identical sides has no localOnly', mergeBoards([serverB], [serverB]).localOnly.length, 0);
+
+  const snapshot = new Map([['a', boardFingerprint(localA)], ['b', boardFingerprint(serverB)], ['gone', 'x']]);
+  const editedA = { ...localA, title: 'Local A edited', updatedAt: Date.now() + 9999 };
+  const touchedB = { ...serverB, updatedAt: Date.now() + 9999 };
+  const fresh = createBoard({ id: 'new', title: 'Brand new' });
+  const diff = diffBoards(snapshot, [editedA, touchedB, fresh]);
+  eq('diff detects created', diff.created.map((b) => b.id).join(','), 'new');
+  eq('diff detects changed content', diff.changed.map((b) => b.id).join(','), 'a');
+  eq('diff ignores timestamp-only touch', diff.changed.some((b) => b.id === 'b'), false);
+  eq('diff detects deleted', diff.deletedIds.join(','), 'gone');
+  eq('sync label local', syncStatusLabel('local'), 'Local only');
+  eq('sync label synced', syncStatusLabel('synced'), 'Synced to cloud');
+  eq('sync label pending', syncStatusLabel('pending'), 'Sync pending');
+}
+
+// --- Secrets + language scan over source ---
+{
+  const files = [];
+  const walk = (dir) => { for (const n of readdirSync(dir)) { if (n === 'node_modules' || n === 'dist') continue; const p = join(dir, n); statSync(p).isDirectory() ? walk(p) : files.push(p); } };
+  walk(root);
+  const text = files.filter((f) => /\.(js|jsx|json|toml|sql|html|css|md)$/.test(f)).map((f) => readFileSync(f, 'utf8')).join('\n');
+  ok('no Groq key pattern in source', !/gsk_[A-Za-z0-9]{10,}/.test(text));
+  ok('no OpenAI key pattern in source', !/sk-[A-Za-z0-9]{20,}/.test(text));
+  ok('no Firebase apiKey literal in source', !/apiKey:\s*['"][A-Za-z0-9_-]{10,}['"]/.test(text));
+  ok('no Urdu/Arabic script in source (English-only UI)', !/[\u0600-\u06FF]/.test(text));
+  ok('no hash routing', !text.includes('HashRouter') && !text.includes('#/'));
+  ok('real routes declared', ['/login', '/signup', '/dashboard', '/boards', '/board/:id', '/board/:id/present', '/settings'].every((r) => text.includes(`path="${r}"`)));
+  ok('SPA fallback configured', readFileSync(join(root, 'wrangler.toml'), 'utf8').includes('not_found_handling = "single-page-application"'));
+  ok('no seeded demo login credentials', !/demo@|password123|admin123/i.test(text));
+}
+
+console.log(`\nPocketBoard verify: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
