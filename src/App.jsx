@@ -145,7 +145,13 @@ function Dashboard({ user }) {
       <h2>Recently updated</h2>
       {recent.length ? <ul className="list">{recent.map((b) => (
         <li key={b.id}><Link to={`/board/${b.id}`}>{b.title}</Link><span className="muted">{b.slides.length} slide(s) · {new Date(b.updatedAt).toLocaleString()}</span></li>
-      ))}</ul> : <p className="muted">No boards yet. Create your first one in the library.</p>}
+      ))}</ul> : (
+        <div className="panel">
+          <h3>No boards yet</h3>
+          <p className="muted">Your library is empty. Create your first board, add slides and drawings, then present it on any screen.</p>
+          <Link className="btn" to="/boards">Create your first board</Link>
+        </div>
+      )}
     </section>
   );
 }
@@ -154,6 +160,7 @@ function BoardsPage({ user }) {
   const [boards, setBoards] = useBoards(user);
   const [query, setQuery] = useState(''); const [title, setTitle] = useState('');
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const titleRef = useRef(null);
   const navigate = useNavigate();
   const shown = useMemo(() => searchBoards(boards, query), [boards, query]);
   const create = (e) => {
@@ -168,7 +175,7 @@ function BoardsPage({ user }) {
     <section>
       <h1>Board library</h1>
       <form className="row" onSubmit={create}>
-        <input placeholder="New board title…" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New board title" />
+        <input ref={titleRef} placeholder="New board title…" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New board title" />
         <button className="btn" disabled={busy}>Create board</button>
         <input placeholder="Search boards…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search boards" />
       </form>
@@ -189,7 +196,20 @@ function BoardsPage({ user }) {
           </div>
         ))}
       </div>
-      {!shown.length && <p className="muted">No boards match. Create one above.</p>}
+      {!boards.length && (
+        <div className="panel">
+          <h3>No boards yet</h3>
+          <p className="muted">Your library is empty. Give your first board a title above, then add slides and drawings and present it on any screen.</p>
+          <button className="btn" onClick={() => titleRef.current?.focus()}>Create your first board</button>
+        </div>
+      )}
+      {!!boards.length && !shown.length && (
+        <div className="panel">
+          <h3>No boards match “{query.trim()}”</h3>
+          <p className="muted">Try a different search, or clear it to see all {boards.length} board(s) in your library.</p>
+          <button className="btn ghost" onClick={() => setQuery('')}>Clear search</button>
+        </div>
+      )}
     </section>
   );
 }
@@ -254,8 +274,17 @@ function BoardEditor({ user }) {
   const [slideId, setSlideId] = useState(null);
   const [busy, setBusy] = useState(false);
   if (!board) return <section className="panel"><h1>Board not found</h1><p className="muted">It may have been deleted, or it belongs to another account.</p><Link className="btn" to="/boards">Back to library</Link></section>;
-  const slide = board.slides.find((s) => s.id === slideId) || board.slides[0];
   const save = (next) => setBoards(boards.map((b) => (b.id === board.id ? next : b)));
+  // The model keeps at least one slide, but guard against damaged/imported data.
+  if (!board.slides.length) return (
+    <section className="panel">
+      <h1>{board.title}</h1>
+      <p className="muted">This board has no slides yet. Add the first slide to start building your presentation.</p>
+      <button className="btn" onClick={() => { const r = addSlide(board); save(r.board); setSlideId(r.slideId); }}>+ Add first slide</button>{' '}
+      <Link className="btn ghost" to="/boards">Back to library</Link>
+    </section>
+  );
+  const slide = board.slides.find((s) => s.id === slideId) || board.slides[0];
   const patchSlide = (patch) => save(updateSlide(board, slide.id, patch));
   return (
     <section>
@@ -314,6 +343,14 @@ function Present({ user }) {
     return () => window.removeEventListener('keydown', onKey);
   });
   if (!board) return <section className="panel"><h1>Board not found</h1><Link className="btn" to="/boards">Back to library</Link></section>;
+  if (!board.slides.length) return (
+    <section className="panel">
+      <h1>{board.title}</h1>
+      <p className="muted">This board has no slides to present yet. Open it in the editor and add the first slide.</p>
+      <Link className="btn" to={`/board/${board.id}`}>Open in editor</Link>{' '}
+      <Link className="btn ghost" to="/boards">Back to library</Link>
+    </section>
+  );
   const slide = board.slides[Math.min(index, board.slides.length - 1)];
   return (
     <section className="present" ref={stageRef}>

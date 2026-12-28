@@ -4,11 +4,12 @@ A carryable smart board as software: create presentation boards, draw
 freehand on every slide, and present fullscreen on any screen, projector or
 phone. English-only UI. Colour identity: deep ink navy + amber.
 
-**Status: Day 2 of 4 (27 Dec 2026). Frontend wired to the Worker + D1 API
-with local fallback. Worker + D1 deployed to Cloudflare 27 Dec, but the
-workers.dev subdomain toggle is still off (dashboard Google verification
-pending), so there is no public live URL yet —
-URL yet.**
+**Status: Day 3 of 4 (28 Dec 2026). Live at
+https://pocketboard.shahzamaniqbal-studio.workers.dev — Worker + D1 +
+Firebase bindings deployed, workers.dev toggle on, health verified
+(`db: true`, `firebase: true`). Day 3: export drawings rendered as inline
+SVG, empty-states audit, mobile (390px) overflow fix. Full QA gate is the
+Day 4 job; not yet claimed.**
 
 ## Run it
 
@@ -22,9 +23,9 @@ node scripts/test-worker.mjs   # Worker API tests vs in-memory fake D1
 ```
 
 Headless QA (needs `playwright-core` + a Chromium; run preview first):
-`node scripts/headless-qa.mjs` — Day 1 run: 17/17 passed.
+`node scripts/headless-qa.mjs` — Day 3 run: 24/24 passed.
 
-## What works (Day 1 core + Day 2 wiring)
+## What works (Day 1 core + Day 2 wiring + Day 3 polish)
 
 - Real URL routing (react-router): `/`, `/login`, `/signup`, `/dashboard`,
   `/boards`, `/board/:id`, `/board/:id/present`, `/settings`. No hash
@@ -46,8 +47,17 @@ Headless QA (needs `playwright-core` + a Chromium; run preview first):
   mouse + touch; strokes stored normalised 0–1 so any screen replays them).
 - Present mode: fullscreen button, ←/→ arrow keys, slide counter, drawings
   rendered on the slide.
-- Export: printable standalone HTML per board (browser Print → PDF), JSON
-  backup + restore in Settings (owner only).
+- Export: printable standalone HTML per board (browser Print → PDF) with
+  each slide's whiteboard drawing rendered as inline SVG (960×540 stage,
+  pen colour/width kept, eraser paints the board background, single-point
+  strokes render as dots; all text escaped and stroke colours allow-listed
+  to plain hex so tampered backup data cannot inject markup). JSON backup
+  + restore in Settings (owner only).
+- Empty states: empty library vs search-no-match are distinct (create /
+  clear-search actions), dashboard zero state, and a no-slides guard in the
+  editor and present mode for damaged/imported data.
+- Mobile: rows wrap on small screens; boards/editor/present verified with
+  no horizontal overflow at 390px (headless).
 - Assistant: floating chat answering from your own board data offline
   (counts, titles, how-tos). Optional owner Groq key in Settings for live
   answers — stored only in the browser, never in code or backups.
@@ -66,7 +76,7 @@ Headless QA (needs `playwright-core` + a Chromium; run preview first):
   (local preview, offline) everything falls back to the Day 1 localStorage
   behaviour unchanged.
 
-## Backend (written Day 1, wired Day 2, deploy pending)
+## Backend (written Day 1, wired Day 2, live since 27 Dec)
 
 `worker.js` + `schema.sql` + `wrangler.toml`: Cloudflare Worker serving the
 SPA (`not_found_handling = "single-page-application"`) plus a D1 shared-DB
@@ -75,10 +85,30 @@ owner-isolated `/api/boards` CRUD (another user's board = 404), PBKDF2
 passwords, hashed session tokens (HttpOnly cookie + Bearer), Firebase RS256
 JWKS verification when `FIREBASE_*` vars are set, rate limiting, payload
 validation. The frontend now calls this API whenever it is reachable (see
-Server sync above). Deploy (D1 create + schema, workers.dev, Firebase vars
-+ authorized domain, GitHub push) is still pending.
+Server sync above). Deployed 27 Dec 2026: D1 `pocketboard` + schema,
+workers.dev toggle on, Firebase vars bound and the workers.dev domain added
+to Firebase authorized domains, GitHub `Shahzaman-123/pocketboard` pushed.
+Live: https://pocketboard.shahzamaniqbal-studio.workers.dev
 
 ## QA evidence
+
+Day 3 (28 Dec 2026):
+
+- `npm run verify` — **93 passed, 0 failed** (Day 2's 83 plus 10 export-SVG
+  checks: svg/polyline rendered with scaled normalised points, pen
+  colour/width kept, single-point dot, eraser = background at 4× width,
+  stroke-count note gone, SVG only on drawn slides, malicious title/colour/
+  width cannot inject markup).
+- `node scripts/test-worker.mjs` — **45 passed, 0 failed** (unchanged).
+- `npm run build` — succeeds; JS 373.71 KB / gzip 101.29 KB, CSS 5.92 KB.
+- Headless Chromium against `vite preview` — **24/24**, console clean
+  (Day 2's 17 plus search-no-match + clear search, 390px no-overflow on
+  boards/editor/present, empty-library and dashboard-zero states). A
+  separate 390px probe of landing/dashboard/boards/editor/present/settings
+  found the boards page overflowing (584px) before the fix and clean on
+  all six pages after it.
+- Secrets scan over `src/`, `scripts/`, README — no Groq/OpenAI/Firebase
+  key patterns, no private keys.
 
 Day 2 (27 Dec 2026):
 
@@ -106,30 +136,20 @@ session, create/draw/present, backup, assistant, sign-out/in).
 
 ## Honest gaps
 
-- Not deployed yet; no live URL, no Cloudflare/GitHub push (deploy is the
-  next step, outside this wiring task). Server sync is therefore proven
-  against a fake D1, not yet against live D1.
-- Google sign-in/email verification untested live (needs the deployed
-  domain in Firebase authorized domains); code path, token exchange and
-  not-connected state are in place.
+- Google sign-in live test still pending (Firebase is configured and the
+  domain is authorized; the popup flow itself has not been exercised live
+  yet).
 - An account created local-only before deploy cannot sign in once the
   server is reachable (server 401 is shown); signing up with the same
   email on the server carries its local boards across via the merge.
 - Offline edits to a board that also changed on the server lose to the
   server version at next login merge (server-wins by design).
 - Groq live path untested (needs owner's own key; offline path tested).
-- Export HTML notes stroke counts instead of rendering drawings as images.
 - No staff invites/sharing yet; viewer role is account isolation only.
 
-## Day 3–4 plan
+## Day 4 plan
 
-- **Day 3:** Deploy (D1 + schema, workers.dev toggle, Firebase vars +
-  authorized domain, GitHub push), live Google sign-in + verification
-  test, cross-account isolation test on the live API, export drawings as
-  embedded SVG/PNG, slide thumbnails, mobile layout polish.
-- **Day 3:** QA hardening — cross-account isolation test on live API,
-  export drawings as embedded SVG/PNG, slide thumbnails, keyboard shortcuts
-  in editor, mobile layout polish, error/empty states audit.
 - **Day 4:** Full QA gate re-run on the live URL (deep-route refresh,
   session, CRUD by use, numbers reconcile, console clean, secrets scan),
+  live Google sign-in test, cross-account isolation test on the live API,
   Sketchly logo + favicon, completion report with live links.

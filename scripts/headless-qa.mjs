@@ -68,6 +68,25 @@ await page.click('button:has-text("Ask")');
 await page.waitForFunction(() => document.body.textContent.includes('2 board(s)'));
 ok('offline assistant answers from data (2 boards)', true);
 
+// search-no-match empty state + clear search (Day 3)
+await page.goto(base + '/boards');
+await page.fill('input[aria-label="Search boards"]', 'zzzz-no-match');
+ok('search no-match empty state', (await page.textContent('body')).includes('No boards match'));
+await page.click('button:has-text("Clear search")');
+ok('clear search restores library', (await page.textContent('body')).includes('Welcome to PocketBoard'));
+
+// mobile ~390px: no horizontal overflow on boards / editor / present (Day 3)
+await page.setViewportSize({ width: 390, height: 844 });
+const noOverflow = async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+await page.goto(base + '/boards');
+ok('mobile 390px boards no horizontal overflow', await noOverflow());
+await page.goto(boardUrl);
+await page.waitForSelector('.whiteboard');
+ok('mobile 390px editor no horizontal overflow', await noOverflow());
+await page.goto(boardUrl + '/present');
+ok('mobile 390px present no horizontal overflow', await noOverflow());
+await page.setViewportSize({ width: 1280, height: 720 });
+
 // sign out -> protected again
 await page.click('button:has-text("Sign out")');
 await page.goto(base + '/boards');
@@ -79,6 +98,16 @@ await page.fill('input[type=password]', 'qa-password-123');
 await page.click('button:has-text("Sign in")');
 await page.waitForURL('**/dashboard');
 ok('sign back in works, boards persisted', /2\s*Boards/.test(await page.textContent('body')));
+
+// empty library + dashboard zero state (Day 3): delete both boards
+await page.goto(base + '/boards');
+await page.click('.card button:has-text("Delete")');
+await page.click('.card button:has-text("Delete")');
+const emptyLib = await page.textContent('body');
+ok('empty library state with create action', emptyLib.includes('No boards yet') && emptyLib.includes('Create your first board'));
+await page.goto(base + '/dashboard');
+const zeroDash = await page.textContent('body');
+ok('dashboard zero state', /0\s*Boards/.test(zeroDash) && zeroDash.includes('No boards yet'));
 
 const realErrors = errors.filter((e) => !e.includes('favicon') && !e.includes('/api/auth/config'));
 ok('console clean (excluding expected local /api probe): ' + JSON.stringify(realErrors), realErrors.length === 0);

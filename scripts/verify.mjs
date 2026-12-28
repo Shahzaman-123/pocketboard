@@ -118,6 +118,31 @@ ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b
   ok('export escapes bullets', html.includes('&lt;li&gt;fake&lt;/li&gt;'));
   eq('escapeHtml quotes', escapeHtml(`"'&<>`), '&quot;&#39;&amp;&lt;&gt;');
 
+  // Drawings render as inline SVG in the export (Day 3), never a stroke-count note.
+  let drawn = createSlide({ title: 'Sketch' });
+  let pen = createStroke({ color: '#38bdf8', width: 6 });
+  pen = addPoint(pen, 0.1, 0.2); pen = addPoint(pen, 0.5, 0.6); pen = addPoint(pen, 0.9, 0.3);
+  drawn = addStroke(drawn, pen);
+  drawn = addStroke(drawn, addPoint(createStroke({ color: '#f87171', width: 4 }), 0.25, 0.75)); // single dot
+  drawn = addStroke(drawn, addPoint(addPoint(createStroke({ eraser: true, width: 4 }), 0.4, 0.4), 0.6, 0.4));
+  const drawnHtml = exportBoardHtml(createBoard({ title: 'Drawn', slides: [drawn, createSlide({ title: 'Plain' })] }));
+  ok('export renders drawing as inline svg', drawnHtml.includes('<svg viewBox="0 0 960 540"'));
+  ok('export svg has polyline with normalised points scaled', drawnHtml.includes('<polyline points="96.0,108.0 480.0,324.0 864.0,162.0"'));
+  ok('export svg keeps pen colour and width', drawnHtml.includes('stroke="#38bdf8" stroke-width="6"'));
+  ok('export svg renders single-point stroke as dot', drawnHtml.includes('<circle cx="240.0" cy="405.0"'));
+  ok('export svg eraser paints board background at 4x width', drawnHtml.includes('stroke="#101a30" stroke-width="16"'));
+  ok('export has no stroke-count note', !drawnHtml.includes('stroke(s) — view in PocketBoard'));
+  eq('export svg only on drawn slide', drawnHtml.split('<svg').length - 1, 1);
+  // Malicious stroke data (e.g. from a tampered backup) cannot inject markup.
+  const tampered = createBoard({ title: '"><svg onload=alert(3)>', slides: [createSlide({
+    title: '<img src=x onerror=alert(4)>',
+    strokes: [{ id: 'x', color: 'red"/><script>alert(5)</script>', width: '6" onload="alert(6)', eraser: false, points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }],
+  })] });
+  const tamperedHtml = exportBoardHtml(tampered);
+  ok('export escapes malicious board/slide titles beside drawing', !tamperedHtml.includes('<svg onload=') && !tamperedHtml.includes('<img src=x onerror='));
+  ok('export rejects non-hex stroke colour (falls back to amber)', !tamperedHtml.includes('<script>alert(5)</script>') && tamperedHtml.includes('stroke="#f5a623"'));
+  ok('export sanitises stroke width', !tamperedHtml.includes('onload="alert(6)') && tamperedHtml.includes('stroke-width="4"'));
+
   const backup = exportBackupJson([evil], 'owner@example.com');
   const restored = parseBackupJson(backup);
   eq('backup round-trip count', restored.length, 1);

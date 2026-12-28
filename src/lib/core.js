@@ -142,6 +142,27 @@ export function totals(boards) {
 }
 
 // ---- Export: printable standalone HTML (all user text escaped) ----
+// Drawings render as inline SVG on the same 960x540 stage the canvas uses,
+// so normalised 0..1 points and stroke widths replay exactly. Eraser strokes
+// paint the board background colour, matching the canvas. Stroke colours are
+// allow-listed to plain hex so imported/backup data cannot inject markup.
+const EXPORT_W = 960, EXPORT_H = 540, BOARD_BG = '#101a30';
+const safeStrokeColor = (c) => (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(String(c ?? '')) ? String(c) : '#f5a623');
+const safeStrokeWidth = (w) => Math.min(48, Math.max(1, Number(w) || 4));
+export function slideDrawingSvg(slide) {
+  const strokes = (Array.isArray(slide?.strokes) ? slide.strokes : []).filter((s) => Array.isArray(s?.points) && s.points.length);
+  if (!strokes.length) return '';
+  const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
+  const shapes = strokes.map((s) => {
+    const color = s.eraser ? BOARD_BG : safeStrokeColor(s.color);
+    const width = safeStrokeWidth(s.eraser ? safeStrokeWidth(s.width) * 4 : s.width);
+    const pts = s.points.map((p) => [(clamp01(p?.x) * EXPORT_W).toFixed(1), (clamp01(p?.y) * EXPORT_H).toFixed(1)]);
+    if (pts.length === 1)
+      return `<circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="${(width / 2).toFixed(1)}" fill="${color}"/>`;
+    return `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join('');
+  return `<figure class="drawing"><svg viewBox="0 0 ${EXPORT_W} ${EXPORT_H}" role="img" aria-label="Whiteboard drawing" xmlns="http://www.w3.org/2000/svg"><rect width="${EXPORT_W}" height="${EXPORT_H}" fill="${BOARD_BG}"/>${shapes}</svg></figure>`;
+}
 export function exportBoardHtml(board) {
   const slides = board.slides.map((s, i) => `
     <section class="slide">
@@ -149,14 +170,15 @@ export function exportBoardHtml(board) {
       <h2>${escapeHtml(s.title)}</h2>
       ${s.body ? `<p>${escapeHtml(s.body)}</p>` : ''}
       ${s.bullets.length ? `<ul>${s.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
-      ${s.strokes.length ? `<p class="note">Whiteboard drawing: ${s.strokes.length} stroke(s) — view in PocketBoard Present mode.</p>` : ''}
+      ${slideDrawingSvg(s)}
     </section>`).join('');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(board.title)} — PocketBoard</title>
 <style>body{font-family:Georgia,serif;background:#0b1220;color:#f4f1e8;margin:0;padding:32px}
 h1{color:#f5a623}.slide{border:1px solid #2a3752;border-radius:12px;padding:28px;margin:20px 0;page-break-inside:avoid}
 .num{color:#f5a623;font-size:13px;letter-spacing:2px}.note{color:#9fb0cc;font-style:italic}
-@media print{body{background:#fff;color:#111}.slide{border-color:#bbb}h1{color:#111}}</style></head>
+.drawing{margin:20px 0 4px}.drawing svg{display:block;width:100%;height:auto;border:1px solid #2a3752;border-radius:12px}
+@media print{body{background:#fff;color:#111}.slide{border-color:#bbb}h1{color:#111}.drawing svg{border-color:#bbb;print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head>
 <body><h1>${escapeHtml(board.title)}</h1>${board.description ? `<p>${escapeHtml(board.description)}</p>` : ''}${slides}
 <p class="note">Exported from PocketBoard. Use your browser Print dialog to save as PDF.</p></body></html>`;
 }
