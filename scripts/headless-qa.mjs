@@ -24,7 +24,7 @@ await page.click('button:has-text("Create account")');
 await page.waitForURL('**/dashboard');
 const dash = await page.textContent('body');
 ok('signup -> dashboard, owner role', dash.includes('qa-owner@example.com') && dash.includes('owner'));
-ok('demo board seeded after signup (1 board, 3 slides)', /1\s*Boards/.test(dash) && /3\s*Slides/.test(dash));
+ok('demo board seeded after signup (1 board, 4 pages incl graph)', /1\s*Boards/.test(dash) && /4\s*Slides/.test(dash));
 
 // deep-route refresh + session persistence
 await page.goto(base + '/boards');
@@ -41,8 +41,8 @@ await page.goto(base + '/boards');
 await page.fill('input[aria-label="New board title"]', 'QA Pitch');
 await page.click('button:has-text("Create board")');
 await page.waitForURL(/\/board\/[^/]+$/);
-await page.click('button:has-text("+ Add slide")');
-ok('add slide => Slides (2)', (await page.textContent('body')).includes('Slides (2)'));
+await page.click('button:has-text("+ Add board page")');
+ok('add board page => Pages (2)', (await page.textContent('body')).includes('Pages (2)'));
 await page.locator('.whiteboard').scrollIntoViewIfNeeded(); const box = await page.locator('.whiteboard').boundingBox();
 await page.mouse.move(box.x + 40, box.y + 40);
 await page.mouse.down();
@@ -50,14 +50,37 @@ await page.mouse.move(box.x + 200, box.y + 120, { steps: 8 });
 await page.mouse.up();
 ok('drawing adds a stroke', (await page.textContent('body')).includes('1 stroke(s)'));
 
+
+// Day 4: graph page + angle tool + shape tool (never erase, add pages)
+await page.click('button:has-text("Rectangle")');
+const box2 = await page.locator('.whiteboard').boundingBox();
+await page.mouse.move(box2.x + 60, box2.y + 60); await page.mouse.down();
+await page.mouse.move(box2.x + 260, box2.y + 180, { steps: 6 }); await page.mouse.up();
+ok('rectangle shape adds a stroke', (await page.textContent('body')).includes('2 stroke(s)'));
+await page.click('button:has-text("+ Add graph page")');
+await page.waitForSelector('.graph-svg');
+let gtext = await page.textContent('body');
+ok('graph page renders svg + Pages (3)', gtext.includes('Pages (3)') && gtext.includes('Angle tool'));
+ok('angle tool shows sin/cos/tan at 45', gtext.includes('sin θ = 0.707') && gtext.includes('tan θ = 1.000'));
+await page.click('button:has-text("+ cos(x)")');
+ok('preset adds cos function', (await page.textContent('body')).includes('y = cos(x)'));
+const fnInput = page.locator('input[aria-label="Function of x"]').first();
+await fnInput.fill('a*sin(b*x)');
+ok('typed function accepted, no error', !(await page.textContent('body')).includes('Unknown name'));
+await fnInput.fill('foo(x)');
+ok('bad function shows honest error', (await page.textContent('body')).includes('Unknown name'));
+await fnInput.fill('sin(x)');
+await page.fill('input[aria-label="Angle in degrees"]', '90');
+ok('angle 90 tan undefined shown', (await page.textContent('body')).includes('tan θ = undefined'));
+
 // present mode + arrows + counter
 await page.click('a:has-text("Present")');
 await page.waitForURL(/\/present$/);
-ok('present counter 1 / 2', (await page.textContent('body')).includes('Slide 1 / 2'));
+ok('present counter 1 / 3', (await page.textContent('body')).includes('Page 1 / 3'));
 await page.keyboard.press('ArrowRight');
-ok('arrow right -> slide 2 / 2', (await page.textContent('body')).includes('Slide 2 / 2'));
+ok('arrow right -> page 2 / 3', (await page.textContent('body')).includes('Page 2 / 3'));
 await page.reload();
-ok('present deep-route refresh + session', (await page.textContent('body')).includes('Slide 1 / 2'));
+ok('present deep-route refresh + session', (await page.textContent('body')).includes('Page 1 / 3'));
 
 // settings owner backup + assistant
 await page.goto(base + '/settings');

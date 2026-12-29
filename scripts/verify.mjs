@@ -8,6 +8,7 @@ import {
   validateBoardInput, addSlide, duplicateSlide, deleteSlide, moveSlide, updateSlide,
   duplicateBoard, searchBoards, createStroke, addPoint, addStroke, undoStroke, clearStrokes,
   totals, exportBoardHtml, exportBackupJson, parseBackupJson, assistantAnswer,
+  evaluateExpression, compileExpression, sampleFunction, angleInfo, normaliseGraph, slideGraphSvg,
 } from '../src/lib/core.js';
 import { validateBoardPayload, hashPassword as workerHash, verifyPassword as workerVerify } from '../worker.js';
 import { mergeBoards, diffBoards, boardFingerprint, syncStatusLabel } from '../src/lib/api.js';
@@ -56,7 +57,7 @@ ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b
   board = moveSlide(board, board.slides[2].id, -1);
   eq('move up reorders', board.slides[1].title, 'Second (copy)');
   board = moveSlide(board, board.slides[0].id, -1);
-  eq('move past start is no-op', board.slides[0].title, 'Untitled slide');
+  eq('move past start is no-op', board.slides[0].title, 'Untitled page');
   board = deleteSlide(board, board.slides[0].id);
   eq('delete slide => 2', board.slides.length, 2);
   const single = createBoard({ title: 'One' });
@@ -68,7 +69,8 @@ ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b
   eq('duplicate board title', copy.title, 'Pitch (copy)');
 
   const demo = demoBoard();
-  eq('demo board slides', demo.slides.length, 3);
+  eq('demo board pages (incl graph page)', demo.slides.length, 4);
+  eq('demo graph page kind', demo.slides[3].kind, 'graph');
   eq('search finds by slide title', searchBoards([board, demo], 'pocket').length, 1);
   eq('search empty query returns all', searchBoards([board, demo], '').length, 2);
   eq('search no match', searchBoards([board, demo], 'zzzz').length, 0);
@@ -156,7 +158,7 @@ ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b
 {
   const boards = [demoBoard(), createBoard({ title: 'Sales Pitch' })];
   ok('assistant counts boards', assistantAnswer('how many boards do I have?', boards).includes('2 board'));
-  ok('assistant counts slides', assistantAnswer('how many slides total?', boards).includes('4 slide'));
+  ok('assistant counts slides', assistantAnswer('how many slides total?', boards).includes('5 slide'));
   ok('assistant lists titles', assistantAnswer('list my boards', boards).includes('Sales Pitch'));
   ok('assistant explains present', assistantAnswer('how do I present?', boards).toLowerCase().includes('arrow'));
   ok('assistant knows a named board', assistantAnswer('tell me about Sales Pitch', boards).includes('1 slide'));
@@ -197,6 +199,55 @@ ok('invalid email rejected', !isValidEmail('not-an-email') && !isValidEmail('a@b
   eq('sync label local', syncStatusLabel('local'), 'Local only');
   eq('sync label synced', syncStatusLabel('synced'), 'Synced to cloud');
   eq('sync label pending', syncStatusLabel('pending'), 'Sync pending');
+}
+
+
+// --- Day 4 graph pages, angle tool, shape tools ---
+{
+  const near = (name, a, b) => ok(`${name} (${a} ~= ${b})`, Math.abs(a - b) < 1e-9);
+  near('sin(pi/2)=1', evaluateExpression('sin(x)', Math.PI / 2), 1);
+  near('cos(0)=1', evaluateExpression('cos(x)', 0), 1);
+  near('a*sin(b*x) sliders', evaluateExpression('a*sin(b*x)', Math.PI / 4, 2, 2), 2);
+  near('implicit multiply 2x+1', evaluateExpression('2x+1', 3), 7);
+  near('power x^2', evaluateExpression('x^2', 3), 9);
+  near('y= prefix accepted', evaluateExpression('y = sin(x)', 0), 0);
+  near('sqrt(abs(x))', evaluateExpression('sqrt(abs(x))', -9), 3);
+  for (const bad of ['x; alert(1)', 'process.exit()', 'sin x', 'foo(x)', 'x +', '((x)', ''])
+    ok(`rejects bad function ${JSON.stringify(bad)}`, (() => { try { compileExpression(bad); return false; } catch { return true; } })());
+  ok('tan sampling breaks at asymptotes', sampleFunction('tan(x)').length >= 3);
+  ok('sin sampling one segment', sampleFunction('sin(x)').length === 1);
+  const a90 = angleInfo(90);
+  near('angle 90 sin=1', a90.sin, 1); ok('angle 90 tan undefined', a90.tan === null);
+  eq('angle 135 quadrant', angleInfo(135).quadrant, 'Quadrant II');
+  near('angle 45 tan=1', angleInfo(45).tan, 1);
+  eq('angle clamps to 360', angleInfo(999).deg, 360);
+  const g = normaliseGraph({ functions: Array(20).fill({ expr: 'sin(x)' }), angle: 999, a: 99 });
+  eq('graph functions capped at 8', g.functions.length, 8);
+  eq('graph angle clamped', g.angle, 360); eq('slider a clamped', g.a, 5);
+  let board = createBoard({ title: 'Pages' });
+  const r = addSlide(board, board.slides[0].id, 'graph'); board = r.board;
+  eq('add graph page kind', board.slides[1].kind, 'graph');
+  eq('graph page default function', board.slides[1].graph.functions[0].expr, 'sin(x)');
+  eq('old board page kept (never erase)', board.slides.length, 2);
+  const svg = slideGraphSvg(board.slides[1]);
+  ok('graph export svg has curve + angle', svg.includes('<polyline') && svg.includes('45 deg') && svg.includes('y = sin(x)'));
+  const evilGraph = createSlide({ kind: 'graph', graph: { functions: [{ expr: '<script>alert(7)</script>' }] } });
+  ok('graph export escapes function text', !slideGraphSvg(evilGraph).includes('<script>alert(7)</script>'));
+  // shape strokes export as real shapes
+  let slide = createSlide({ title: 'Shapes' });
+  for (const shape of ['line', 'rect', 'circle']) {
+    let st = createStroke({ shape, color: '#4ade80', width: 4 });
+    st = addPoint(st, 0.1, 0.1); st = addPoint(st, 0.6, 0.5);
+    slide = addStroke(slide, st);
+  }
+  const html = exportBoardHtml(createBoard({ title: 'Shapes', slides: [slide] }));
+  ok('export line shape', html.includes('<line x1="96.0"'));
+  ok('export rect shape', html.includes('<rect x="96"'));
+  ok('export circle shape as ellipse', html.includes('<ellipse'));
+  eq('unknown shape falls back to pen', createStroke({ shape: 'star' }).shape, 'pen');
+  ok('worker rejects bad page kind', Boolean(validateBoardPayload({ title: 'X', slides: [{ title: 'S', kind: 'evil' }] }).error));
+  ok('worker rejects 9 graph functions', Boolean(validateBoardPayload({ title: 'X', slides: [{ title: 'S', kind: 'graph', graph: { functions: Array(9).fill({ expr: 'sin(x)' }) } }] }).error));
+  ok('worker accepts graph page', Boolean(validateBoardPayload({ title: 'X', slides: [{ title: 'S', kind: 'graph', graph: { functions: [{ expr: 'sin(x)' }], angle: 45 } }] }).value));
 }
 
 // --- Secrets + language scan over source ---

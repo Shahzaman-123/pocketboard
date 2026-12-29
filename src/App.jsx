@@ -4,6 +4,7 @@ import {
   createBoard, validateBoardInput, addSlide, duplicateSlide, deleteSlide, moveSlide, updateSlide,
   duplicateBoard, searchBoards, createStroke, addPoint, addStroke, undoStroke, clearStrokes,
   totals, exportBoardHtml, exportBackupJson, parseBackupJson, assistantAnswer,
+  sampleFunction, angleInfo, compileExpression, GRAPH_COLORS, normaliseGraph,
 } from './lib/core.js';
 import {
   currentUser, signUp, signIn, signInGoogle, signOutEverywhere, restoreServerSession,
@@ -46,7 +47,7 @@ function Shell({ user, setUser, children }) {
   return (
     <div className="shell">
       <header className="topbar">
-        <Link to="/" className="brand"><span className="brand-mark">▦</span> PocketBoard</Link>
+        <Link to="/" className="brand"><img src="/logo.svg" alt="" className="brand-logo" /> PocketBoard</Link>
         <nav>
           {user ? (<>
             <Link to="/dashboard">Dashboard</Link><Link to="/boards">Boards</Link><Link to="/settings">Settings</Link>
@@ -75,8 +76,9 @@ function Landing({ user }) {
           : (<><Link className="btn" to="/signup">Create your account</Link><Link className="btn ghost" to="/login">Sign in</Link></>)}
       </div>
       <div className="cards">
-        <div className="card"><h3>Boards &amp; slides</h3><p>Title, body and bullets per slide. Reorder, duplicate, search your library.</p></div>
-        <div className="card"><h3>Whiteboard canvas</h3><p>Pen colours, eraser, undo and clear on every slide — mouse or touch.</p></div>
+        <div className="card"><h3>Many pages, never erase</h3><p>Board pages and graph pages in one board. Add a new page, reorder, duplicate — old work stays.</p></div>
+        <div className="card"><h3>Graph pages</h3><p>Plot sin, cos, tan and your own functions of x, with a/b sliders and a unit-circle angle tool.</p></div>
+        <div className="card"><h3>Whiteboard canvas</h3><p>Pen, straight line, rectangle, circle, eraser, undo — mouse or touch, on every page.</p></div>
         <div className="card"><h3>Present mode</h3><p>Fullscreen with arrow-key navigation and a slide counter, drawings included.</p></div>
         <div className="card"><h3>Export anywhere</h3><p>Printable HTML (print to PDF) and a JSON backup you own, in Settings.</p></div>
       </div>
@@ -223,6 +225,14 @@ function drawStrokes(canvas, strokes) {
   for (const s of strokes) {
     ctx.strokeStyle = s.eraser ? '#101a30' : s.color;
     ctx.lineWidth = s.eraser ? s.width * 4 : s.width;
+    if (s.points.length >= 2 && (s.shape === 'rect' || s.shape === 'circle' || s.shape === 'line')) {
+      const a = s.points[0], b = s.points[s.points.length - 1];
+      ctx.beginPath();
+      if (s.shape === 'rect') ctx.rect(Math.min(a.x, b.x) * w, Math.min(a.y, b.y) * h, Math.abs(b.x - a.x) * w, Math.abs(b.y - a.y) * h);
+      else if (s.shape === 'circle') ctx.ellipse(((a.x + b.x) / 2) * w, ((a.y + b.y) / 2) * h, Math.abs(b.x - a.x) * w / 2, Math.abs(b.y - a.y) * h / 2, 0, 0, Math.PI * 2);
+      else { ctx.moveTo(a.x * w, a.y * h); ctx.lineTo(b.x * w, b.y * h); }
+      ctx.stroke(); continue;
+    }
     ctx.beginPath();
     s.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * w, p.y * h) : ctx.lineTo(p.x * w, p.y * h)));
     if (s.points.length === 1) ctx.lineTo(s.points[0].x * w + 0.1, s.points[0].y * h + 0.1);
@@ -233,7 +243,9 @@ function drawStrokes(canvas, strokes) {
 function Whiteboard({ slide, onChange, readOnly = false }) {
   const ref = useRef(null);
   const [color, setColor] = useState(PEN_COLORS[0]);
-  const [eraser, setEraser] = useState(false);
+  const [tool, setTool] = useState('pen');
+  const eraser = tool === 'eraser';
+  const setEraser = (v) => setTool(v ? 'eraser' : 'pen');
   const [width, setWidth] = useState(4);
   const drawing = useRef(null);
   useEffect(() => { if (ref.current) drawStrokes(ref.current, slide.strokes); }, [slide.strokes]);
@@ -242,7 +254,7 @@ function Whiteboard({ slide, onChange, readOnly = false }) {
     const t = e.touches?.[0] || e;
     return { x: (t.clientX - r.left) / r.width, y: (t.clientY - r.top) / r.height };
   };
-  const start = (e) => { if (readOnly) return; e.preventDefault(); const p = pos(e); drawing.current = addPoint(createStroke({ color, width, eraser }), p.x, p.y); drawStrokes(ref.current, [...slide.strokes, drawing.current]); };
+  const start = (e) => { if (readOnly) return; e.preventDefault(); const p = pos(e); drawing.current = addPoint(createStroke({ color, width, eraser, shape: eraser ? 'pen' : tool }), p.x, p.y); drawStrokes(ref.current, [...slide.strokes, drawing.current]); };
   const move = (e) => { if (!drawing.current) return; const p = pos(e); drawing.current = addPoint(drawing.current, p.x, p.y); drawStrokes(ref.current, [...slide.strokes, drawing.current]); };
   const end = () => { if (!drawing.current) return; onChange(addStroke(slide, drawing.current)); drawing.current = null; };
   return (
@@ -251,9 +263,11 @@ function Whiteboard({ slide, onChange, readOnly = false }) {
         <div className="row wrap toolbar">
           {PEN_COLORS.map((c) => (
             <button key={c} aria-label={`Pen colour ${c}`} className={`swatch ${color === c && !eraser ? 'active' : ''}`}
-              style={{ background: c }} onClick={() => { setColor(c); setEraser(false); }} />
+              style={{ background: c }} onClick={() => { setColor(c); if (eraser) setTool('pen'); }} />
           ))}
-          <button className={`btn small ${eraser ? '' : 'ghost'}`} onClick={() => setEraser(!eraser)}>Eraser</button>
+          {[['pen', 'Pen'], ['line', 'Line'], ['rect', 'Rectangle'], ['circle', 'Circle'], ['eraser', 'Eraser']].map(([t, label]) => (
+            <button key={t} className={`btn small ${tool === t ? '' : 'ghost'}`} onClick={() => setTool(t)}>{label}</button>
+          ))}
           <label className="inline">Width<input type="range" min="2" max="12" value={width} onChange={(e) => setWidth(Number(e.target.value))} /></label>
           <button className="btn small ghost" onClick={() => onChange(undoStroke(slide))} disabled={!slide.strokes.length}>Undo</button>
           <button className="btn small danger" onClick={() => { if (window.confirm('Clear all drawing on this slide?')) onChange(clearStrokes(slide)); }} disabled={!slide.strokes.length}>Clear</button>
@@ -263,6 +277,99 @@ function Whiteboard({ slide, onChange, readOnly = false }) {
       <canvas ref={ref} width={960} height={540} className="whiteboard"
         onMouseDown={start} onMouseMove={move} onMouseUp={end} onMouseLeave={end}
         onTouchStart={start} onTouchMove={move} onTouchEnd={end} />
+    </div>
+  );
+}
+
+const GRAPH_PRESETS = ['sin(x)', 'cos(x)', 'tan(x)', 'a*sin(b*x)', 'x^2/4', 'sqrt(abs(x))', '2*sin(x)+cos(2*x)'];
+function GraphView({ graph }) {
+  const g = normaliseGraph(graph);
+  const W = 960, H = 540, cx = W / 2, cy = H / 2, sx = W / (4 * Math.PI), sy = H / 8;
+  const info = angleInfo(g.angle);
+  const curves = [];
+  g.functions.filter((f) => f.visible && f.expr.trim()).forEach((f) => {
+    try {
+      sampleFunction(f.expr, { a: g.a, b: g.b }).forEach((seg, i) => {
+        curves.push(<polyline key={f.id + i} points={seg.map((pt) => `${(cx + pt.x * sx).toFixed(1)},${(cy - pt.y * sy).toFixed(1)}`).join(' ')}
+          fill="none" stroke={f.color} strokeWidth="3" strokeLinejoin="round" />);
+      });
+    } catch { /* error text shown in editor list */ }
+  });
+  const r = 150;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="graph-svg" role="img" aria-label="Graph">
+      <rect width={W} height={H} fill="#101a30" />
+      {Array.from({ length: 13 }, (_, i) => i - 6).map((gx) => (
+        <line key={'gx' + gx} x1={cx + gx * (Math.PI / 2) * sx} y1="0" x2={cx + gx * (Math.PI / 2) * sx} y2={H} stroke="#22304d" />
+      ))}
+      {Array.from({ length: 9 }, (_, i) => i - 4).map((gy) => (
+        <line key={'gy' + gy} x1="0" y1={cy - gy * sy} x2={W} y2={cy - gy * sy} stroke="#22304d" />
+      ))}
+      <line x1="0" y1={cy} x2={W} y2={cy} stroke="#5b6f96" strokeWidth="1.5" />
+      <line x1={cx} y1="0" x2={cx} y2={H} stroke="#5b6f96" strokeWidth="1.5" />
+      <text x={W - 24} y={cy - 10} fill="#9fb0cc" fontSize="16">x</text>
+      <text x={cx + 10} y="24" fill="#9fb0cc" fontSize="16">y</text>
+      {g.showAngle && (<>
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke="#3d4f73" strokeDasharray="5 5" />
+        <path d={`M ${cx + 56} ${cy} A 56 56 0 ${g.angle > 180 ? 1 : 0} 0 ${cx + 56 * info.cos} ${cy - 56 * info.sin}`} fill="none" stroke="#f4f1e8" strokeWidth="2" />
+        <line x1={cx} y1={cy} x2={cx + r * info.cos} y2={cy - r * info.sin} stroke="#f4f1e8" strokeWidth="2.5" />
+        <line x1={cx + r * info.cos} y1={cy - r * info.sin} x2={cx + r * info.cos} y2={cy} stroke="#f5a623" strokeDasharray="4 4" />
+        <line x1={cx} y1={cy - r * info.sin} x2={cx + r * info.cos} y2={cy - r * info.sin} stroke="#38bdf8" strokeDasharray="4 4" />
+        <circle cx={cx + r * info.cos} cy={cy - r * info.sin} r="5" fill="#f4f1e8" />
+        <text x={cx + 66} y={cy - 10} fill="#f4f1e8" fontSize="16">{g.angle}°</text>
+      </>)}
+      {curves}
+      {g.functions.filter((f) => f.visible && f.expr.trim()).map((f, i) => (
+        <text key={'lg' + f.id} x="18" y={30 + i * 24} fill={f.color} fontSize="17">y = {f.expr}</text>
+      ))}
+    </svg>
+  );
+}
+
+function GraphEditor({ slide, onChange }) {
+  const g = normaliseGraph(slide.graph);
+  const set = (patch) => onChange({ graph: normaliseGraph({ ...g, ...patch }) });
+  const setFn = (id, patch) => set({ functions: g.functions.map((f) => (f.id === id ? { ...f, ...patch } : f)) });
+  const info = angleInfo(g.angle);
+  const fmt = (v) => (v === null ? 'undefined' : v.toFixed(3));
+  return (
+    <div>
+      <GraphView graph={g} />
+      <div className="row wrap">
+        {GRAPH_PRESETS.map((preset) => (
+          <button key={preset} className="btn small ghost" disabled={g.functions.length >= 8}
+            onClick={() => set({ functions: [...g.functions, { id: Math.random().toString(36).slice(2), expr: preset, color: GRAPH_COLORS[g.functions.length % GRAPH_COLORS.length], visible: true }] })}>
+            + {preset}
+          </button>
+        ))}
+      </div>
+      {g.functions.map((f) => {
+        let err = '';
+        if (f.expr.trim()) { try { compileExpression(f.expr); } catch (e) { err = e.message; } }
+        return (
+          <div key={f.id} className="row wrap graph-fn">
+            <span className="swatch" style={{ background: f.color }} aria-hidden="true" />
+            <label className="inline">y = <input value={f.expr} aria-label="Function of x"
+              onChange={(e) => setFn(f.id, { expr: e.target.value.slice(0, 120) })} placeholder="sin(x)" /></label>
+            <button className="btn small ghost" onClick={() => setFn(f.id, { visible: !f.visible })}>{f.visible ? 'Hide' : 'Show'}</button>
+            <button className="btn small danger" onClick={() => set({ functions: g.functions.filter((x) => x.id !== f.id) })}>Remove</button>
+            {err && <span className="error inline-error" role="alert">{err}</span>}
+          </div>
+        );
+      })}
+      <div className="row wrap">
+        <label className="inline">a = {g.a.toFixed(1)}<input type="range" min="-5" max="5" step="0.1" value={g.a} onChange={(e) => set({ a: Number(e.target.value) })} /></label>
+        <label className="inline">b = {g.b.toFixed(1)}<input type="range" min="-5" max="5" step="0.1" value={g.b} onChange={(e) => set({ b: Number(e.target.value) })} /></label>
+        <span className="muted">Sliders drive a and b inside functions like a*sin(b*x).</span>
+      </div>
+      <div className="row wrap">
+        <label className="inline"><input type="checkbox" checked={g.showAngle} onChange={(e) => set({ showAngle: e.target.checked })} style={{ width: 'auto' }} /> Angle tool (unit circle)</label>
+        <label className="inline">Angle {g.angle}°<input type="range" min="0" max="360" step="1" value={g.angle} onChange={(e) => set({ angle: Number(e.target.value) })} /></label>
+        <input type="number" min="0" max="360" value={g.angle} aria-label="Angle in degrees" style={{ width: 90 }}
+          onChange={(e) => set({ angle: Math.min(360, Math.max(0, Number(e.target.value) || 0)) })} />
+      </div>
+      <p className="muted">θ = {info.deg}° = {info.rad.toFixed(3)} rad · {info.quadrant} · sin θ = {fmt(info.sin)} · cos θ = {fmt(info.cos)} · tan θ = {fmt(info.tan)}</p>
+      <h3>Draw on this graph page</h3>
     </div>
   );
 }
@@ -298,10 +405,10 @@ function BoardEditor({ user }) {
       <label>Description<input value={board.description} onChange={(e) => save({ ...board, description: e.target.value.slice(0, 500), updatedAt: Date.now() })} /></label>
       <div className="editor">
         <aside className="slides">
-          <h3>Slides ({board.slides.length})</h3>
+          <h3>Pages ({board.slides.length})</h3><p className="muted">Add a new page instead of erasing.</p>
           {board.slides.map((s, i) => (
             <div key={s.id} className={`slide-item ${s.id === slide.id ? 'active' : ''}`}>
-              <button className="slide-name" onClick={() => setSlideId(s.id)}>{i + 1}. {s.title}</button>
+              <button className="slide-name" onClick={() => setSlideId(s.id)}>{i + 1}. {s.title} <span className="kind-badge">{s.kind === 'graph' ? 'Graph' : 'Board'}</span></button>
               <div className="row wrap tiny">
                 <button onClick={() => save(moveSlide(board, s.id, -1))} aria-label="Move up">↑</button>
                 <button onClick={() => save(moveSlide(board, s.id, 1))} aria-label="Move down">↓</button>
@@ -311,14 +418,17 @@ function BoardEditor({ user }) {
               </div>
             </div>
           ))}
-          <button className="btn wide" onClick={() => { const r = addSlide(board, slide.id); save(r.board); setSlideId(r.slideId); }}>+ Add slide</button>
+          <button className="btn wide" onClick={() => { const r = addSlide(board, slide.id, 'board'); save(r.board); setSlideId(r.slideId); }}>+ Add board page</button>
+          <button className="btn wide ghost" onClick={() => { const r = addSlide(board, slide.id, 'graph'); save(r.board); setSlideId(r.slideId); }}>+ Add graph page</button>
         </aside>
         <div className="slide-edit">
-          <label>Slide title<input value={slide.title} onChange={(e) => patchSlide({ title: e.target.value })} /></label>
+          <label>Page title<input value={slide.title} onChange={(e) => patchSlide({ title: e.target.value })} /></label>
           <label>Body<textarea rows={3} value={slide.body} onChange={(e) => patchSlide({ body: e.target.value })} /></label>
           <label>Bullets (one per line)<textarea rows={4} value={slide.bullets.join('\n')}
             onChange={(e) => patchSlide({ bullets: e.target.value.split('\n').filter((x) => x.trim() !== '' || e.target.value.endsWith('\n')).map((x) => x) })} /></label>
-          <h3>Whiteboard</h3>
+          {slide.kind === 'graph'
+            ? <GraphEditor slide={slide} onChange={patchSlide} />
+            : <h3>Whiteboard</h3>}
           <Whiteboard slide={slide} onChange={(next) => patchSlide({ strokes: next.strokes })} />
         </div>
       </div>
@@ -356,7 +466,7 @@ function Present({ user }) {
     <section className="present" ref={stageRef}>
       <div className="row wrap">
         <strong>{board.title}</strong>
-        <span className="muted">Slide {index + 1} / {board.slides.length}</span>
+        <span className="muted">Page {index + 1} / {board.slides.length}</span>
         <button className="btn small ghost" onClick={() => go(-1)} disabled={index === 0}>← Prev</button>
         <button className="btn small ghost" onClick={() => go(1)} disabled={index >= board.slides.length - 1}>Next →</button>
         <button className="btn small" onClick={() => stageRef.current?.requestFullscreen?.().catch(() => {})}>Fullscreen</button>
@@ -366,6 +476,7 @@ function Present({ user }) {
         <h1>{slide.title}</h1>
         {slide.body && <p className="lede">{slide.body}</p>}
         {slide.bullets.length > 0 && <ul className="big-bullets">{slide.bullets.map((b, i) => <li key={i}>{b}</li>)}</ul>}
+        {slide.kind === 'graph' && <GraphView graph={slide.graph} />}
         {slide.strokes.length > 0 && <Whiteboard slide={slide} readOnly onChange={() => {}} />}
       </div>
       <p className="muted">Use ← → arrow keys. Esc exits fullscreen.</p>

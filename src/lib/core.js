@@ -33,13 +33,33 @@ export async function verifyPassword(password, saltHex, expected) {
 }
 
 // ---- Board / slide model ----
+export const PAGE_KINDS = ['board', 'graph'];
+export const GRAPH_COLORS = ['#f5a623', '#38bdf8', '#4ade80', '#f87171', '#c084fc', '#f4f1e8'];
+export function normaliseGraph(g) {
+  const fns = Array.isArray(g?.functions) ? g.functions : [];
+  return {
+    functions: fns.slice(0, 8).map((f, i) => ({
+      id: String(f?.id || uid()),
+      expr: String(f?.expr ?? '').slice(0, 120),
+      color: GRAPH_COLORS.includes(f?.color) ? f.color : GRAPH_COLORS[i % GRAPH_COLORS.length],
+      visible: f?.visible !== false,
+    })),
+    angle: Math.min(360, Math.max(0, Number.isFinite(Number(g?.angle)) ? Number(g.angle) : 45)),
+    showAngle: g?.showAngle !== false,
+    a: Math.min(5, Math.max(-5, Number.isFinite(Number(g?.a)) ? Number(g.a) : 1)),
+    b: Math.min(5, Math.max(-5, Number.isFinite(Number(g?.b)) ? Number(g.b) : 1)),
+  };
+}
 export function createSlide(partial = {}) {
+  const kind = PAGE_KINDS.includes(partial.kind) ? partial.kind : 'board';
   return {
     id: partial.id || uid(),
-    title: String(partial.title ?? 'Untitled slide').slice(0, 160),
+    kind,
+    title: String(partial.title ?? (kind === 'graph' ? 'Graph page' : 'Untitled page')).slice(0, 160),
     body: String(partial.body ?? '').slice(0, 4000),
     bullets: Array.isArray(partial.bullets) ? partial.bullets.map((b) => String(b).slice(0, 300)).slice(0, 30) : [],
     strokes: Array.isArray(partial.strokes) ? partial.strokes : [],
+    graph: normaliseGraph(partial.graph),
   };
 }
 export function createBoard(partial = {}) {
@@ -67,14 +87,17 @@ export function demoBoard() {
       createSlide({ title: 'A big board, from your pocket', body: 'PocketBoard turns any screen, projector or phone into your presentation board.', bullets: ['Create boards and slides', 'Draw freehand on every slide', 'Present fullscreen with arrow keys'] }),
       createSlide({ title: 'How it works', body: 'Build slides on the left, draw on the whiteboard, then hit Present.', bullets: ['Pen colours, eraser, undo', 'Reorder, duplicate, delete slides', 'Export printable HTML or JSON backup'] }),
       createSlide({ title: 'Your turn', body: 'Delete this demo board whenever you like — your own boards live in the library.', bullets: [] }),
+      createSlide({ kind: 'graph', title: 'Graph page: sin and cos', body: 'Drag the a and b sliders, change the angle, or type your own function of x. Add a new page instead of erasing.', graph: { functions: [{ expr: 'a*sin(b*x)', color: '#f5a623' }, { expr: 'cos(x)', color: '#38bdf8' }], angle: 45, a: 1, b: 1 } }),
     ],
   });
 }
 
 // Slide operations (immutable, return new board)
 const touch = (b) => ({ ...b, updatedAt: Date.now() });
-export function addSlide(board, afterId) {
-  const s = createSlide({ title: 'New slide' });
+export function addSlide(board, afterId, kind = 'board') {
+  const s = kind === 'graph'
+    ? createSlide({ kind: 'graph', title: 'Graph page', graph: { functions: [{ expr: 'sin(x)', color: '#f5a623' }], angle: 45, a: 1, b: 1 } })
+    : createSlide({ title: 'New page' });
   const slides = [...board.slides];
   const i = afterId ? slides.findIndex((x) => x.id === afterId) : slides.length - 1;
   slides.splice(i + 1, 0, s);
@@ -118,8 +141,9 @@ export function searchBoards(boards, query) {
 }
 
 // ---- Canvas stroke model: points normalised 0..1 so any screen size replays ----
-export function createStroke({ color = '#f5a623', width = 4, eraser = false } = {}) {
-  return { id: uid(), color, width, eraser: Boolean(eraser), points: [] };
+export const SHAPE_KINDS = ['pen', 'line', 'rect', 'circle'];
+export function createStroke({ color = '#f5a623', width = 4, eraser = false, shape = 'pen' } = {}) {
+  return { id: uid(), color, width, eraser: Boolean(eraser), shape: SHAPE_KINDS.includes(shape) ? shape : 'pen', points: [] };
 }
 export function addPoint(stroke, x, y) {
   const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
@@ -141,6 +165,167 @@ export function totals(boards) {
   };
 }
 
+
+// ---- Graph pages (Day 4): safe expression engine, no eval ----
+// Grammar: numbers, x, a, b, pi, e, + - * / ^ ( ), unary -, functions
+// sin cos tan asin acos atan sqrt abs log ln exp. Implicit multiply: 2x, 2(x+1), a sin(x) written a*sin(x) or asin conflicts avoided.
+const GRAPH_FUNCS = { sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, sqrt: Math.sqrt, abs: Math.abs, log: Math.log10, ln: Math.log, exp: Math.exp };
+export function compileExpression(expr) {
+  const src = String(expr ?? '').trim().toLowerCase().replace(/^y\s*=\s*/, '');
+  if (!src) throw new Error('Type a function of x, for example sin(x).');
+  if (src.length > 120) throw new Error('Function is too long (120 characters max).');
+  if (!/^[0-9a-z\s.+\-*/^()]+$/.test(src)) throw new Error('Only numbers, x, a, b, pi, e and + - * / ^ ( ) are allowed.');
+  const tokens = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (/[0-9.]/.test(c)) {
+      let j = i; while (j < src.length && /[0-9.]/.test(src[j])) j++;
+      const n = Number(src.slice(i, j));
+      if (!Number.isFinite(n)) throw new Error('Bad number in function.');
+      tokens.push({ t: 'num', v: n }); i = j; continue;
+    }
+    if (/[a-z]/.test(c)) {
+      let j = i; while (j < src.length && /[a-z]/.test(src[j])) j++;
+      const word = src.slice(i, j);
+      if (word === 'x' || word === 'a' || word === 'b') tokens.push({ t: 'var', v: word });
+      else if (word === 'pi') tokens.push({ t: 'num', v: Math.PI });
+      else if (word === 'e') tokens.push({ t: 'num', v: Math.E });
+      else if (GRAPH_FUNCS[word]) tokens.push({ t: 'fn', v: word });
+      else throw new Error(`Unknown name "${word}". Use x, a, b, pi, e, sin, cos, tan, sqrt, abs, log, ln, exp.`);
+      i = j; continue;
+    }
+    if ('+-*/^()'.includes(c)) { tokens.push({ t: c }); i++; continue; }
+    throw new Error(`Unexpected character "${c}".`);
+  }
+  // insert implicit multiplication: num/var/')' followed by var/fn/'('
+  const toks = [];
+  for (const tk of tokens) {
+    const prev = toks[toks.length - 1];
+    if (prev && (prev.t === 'num' || prev.t === 'var' || prev.t === ')') && (tk.t === 'var' || tk.t === 'fn' || tk.t === '('))
+      toks.push({ t: '*' });
+    toks.push(tk);
+  }
+  let pos = 0;
+  const peek = () => toks[pos];
+  function parseExpr() {
+    let node = parseTerm();
+    while (peek()?.t === '+' || peek()?.t === '-') { const op = toks[pos++].t; node = { op, l: node, r: parseTerm() }; }
+    return node;
+  }
+  function parseTerm() {
+    let node = parsePower();
+    while (peek()?.t === '*' || peek()?.t === '/') { const op = toks[pos++].t; node = { op, l: node, r: parsePower() }; }
+    return node;
+  }
+  function parsePower() {
+    const base = parseUnary();
+    if (peek()?.t === '^') { pos++; return { op: '^', l: base, r: parsePower() }; }
+    return base;
+  }
+  function parseUnary() {
+    if (peek()?.t === '-') { pos++; return { op: 'neg', l: parseUnary() }; }
+    if (peek()?.t === '+') { pos++; return parseUnary(); }
+    return parseAtom();
+  }
+  function parseAtom() {
+    const tk = toks[pos++];
+    if (!tk) throw new Error('Function ends unexpectedly.');
+    if (tk.t === 'num') return { op: 'num', v: tk.v };
+    if (tk.t === 'var') return { op: 'var', v: tk.v };
+    if (tk.t === 'fn') {
+      if (toks[pos++]?.t !== '(') throw new Error(`${tk.v} needs brackets, for example ${tk.v}(x).`);
+      const arg = parseExpr();
+      if (toks[pos++]?.t !== ')') throw new Error('Missing closing bracket ).');
+      return { op: 'fn', v: tk.v, l: arg };
+    }
+    if (tk.t === '(') {
+      const inner = parseExpr();
+      if (toks[pos++]?.t !== ')') throw new Error('Missing closing bracket ).');
+      return inner;
+    }
+    throw new Error('Check the function syntax.');
+  }
+  const ast = parseExpr();
+  if (pos !== toks.length) throw new Error('Check the function syntax.');
+  const evalNode = (n, vars) => {
+    switch (n.op) {
+      case 'num': return n.v;
+      case 'var': return vars[n.v];
+      case 'neg': return -evalNode(n.l, vars);
+      case 'fn': return GRAPH_FUNCS[n.v](evalNode(n.l, vars));
+      case '+': return evalNode(n.l, vars) + evalNode(n.r, vars);
+      case '-': return evalNode(n.l, vars) - evalNode(n.r, vars);
+      case '*': return evalNode(n.l, vars) * evalNode(n.r, vars);
+      case '/': return evalNode(n.l, vars) / evalNode(n.r, vars);
+      case '^': return Math.pow(evalNode(n.l, vars), evalNode(n.r, vars));
+      default: return NaN;
+    }
+  };
+  return (x, a = 1, b = 1) => evalNode(ast, { x, a, b });
+}
+export function evaluateExpression(expr, x, a = 1, b = 1) {
+  return compileExpression(expr)(x, a, b);
+}
+// Sample a function over the view; breaks segments at non-finite / huge jumps (tan asymptotes).
+export function sampleFunction(expr, { a = 1, b = 1, xMin = -2 * Math.PI, xMax = 2 * Math.PI, yMax = 4, steps = 240 } = {}) {
+  const f = compileExpression(expr);
+  const segments = []; let current = []; let prevY = null;
+  for (let k = 0; k <= steps; k++) {
+    const x = xMin + ((xMax - xMin) * k) / steps;
+    const y = f(x, a, b);
+    if (!Number.isFinite(y) || Math.abs(y) > yMax * 1.6 || (prevY !== null && Math.abs(y - prevY) > yMax * 1.2)) {
+      if (current.length > 1) segments.push(current);
+      current = []; prevY = null;
+      if (Number.isFinite(y) && Math.abs(y) <= yMax * 1.6) { current.push({ x, y }); prevY = y; }
+      continue;
+    }
+    current.push({ x, y }); prevY = y;
+  }
+  if (current.length > 1) segments.push(current);
+  return segments;
+}
+export function angleInfo(degrees) {
+  const deg = Math.min(360, Math.max(0, Number(degrees) || 0));
+  const rad = (deg * Math.PI) / 180;
+  const sin = Math.sin(rad), cos = Math.cos(rad);
+  const tan = Math.abs(cos) < 1e-10 ? null : Math.tan(rad);
+  const quadrant = deg === 0 || deg === 360 ? 'on +x axis' : deg === 90 ? 'on +y axis' : deg === 180 ? 'on -x axis' : deg === 270 ? 'on -y axis'
+    : deg < 90 ? 'Quadrant I' : deg < 180 ? 'Quadrant II' : deg < 270 ? 'Quadrant III' : 'Quadrant IV';
+  return { deg, rad, sin, cos, tan, quadrant };
+}
+// Graph page as standalone SVG (used by export; the app renders the same maths live).
+export function slideGraphSvg(slide) {
+  const g = normaliseGraph(slide?.graph);
+  const W = 960, H = 540, cx = W / 2, cy = H / 2, sx = W / (4 * Math.PI), sy = H / 8;
+  let grid = '';
+  for (let gx = -6; gx <= 6; gx++) { const px = cx + gx * (Math.PI / 2) * sx; grid += `<line x1="${px.toFixed(1)}" y1="0" x2="${px.toFixed(1)}" y2="${H}" stroke="#22304d" stroke-width="1"/>`; }
+  for (let gy = -4; gy <= 4; gy++) { const py = cy - gy * sy; grid += `<line x1="0" y1="${py.toFixed(1)}" x2="${W}" y2="${py.toFixed(1)}" stroke="#22304d" stroke-width="1"/>`; }
+  let curves = '', legend = '';
+  g.functions.filter((f) => f.visible && f.expr.trim()).forEach((f, idx) => {
+    try {
+      for (const seg of sampleFunction(f.expr, { a: g.a, b: g.b })) {
+        const pts = seg.map((p) => `${(cx + p.x * sx).toFixed(1)},${(cy - p.y * sy).toFixed(1)}`).join(' ');
+        curves += `<polyline points="${pts}" fill="none" stroke="${f.color}" stroke-width="3" stroke-linejoin="round"/>`;
+      }
+      legend += `<text x="18" y="${30 + idx * 24}" fill="${f.color}" font-size="17" font-family="Georgia,serif">y = ${escapeHtml(f.expr)}</text>`;
+    } catch { /* invalid function is skipped in export, shown as error in app */ }
+  });
+  let angleSvg = '';
+  if (g.showAngle) {
+    const info = angleInfo(g.angle), r = 150;
+    const px = cx + r * info.cos, py = cy - r * info.sin;
+    const large = g.angle > 180 ? 1 : 0;
+    angleSvg = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#3d4f73" stroke-width="1.5" stroke-dasharray="5 5"/>`
+      + `<path d="M ${cx + 56} ${cy} A 56 56 0 ${large} 0 ${cx + 56 * info.cos} ${cy - 56 * info.sin}" fill="none" stroke="#f4f1e8" stroke-width="2"/>`
+      + `<line x1="${cx}" y1="${cy}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#f4f1e8" stroke-width="2.5"/>`
+      + `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5" fill="#f4f1e8"/>`
+      + `<text x="${cx + 66}" y="${cy - 10}" fill="#f4f1e8" font-size="16" font-family="Georgia,serif">${g.angle} deg</text>`;
+  }
+  return `<figure class="drawing"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graph page" xmlns="http://www.w3.org/2000/svg"><rect width="${W}" height="${H}" fill="${BOARD_BG}"/>${grid}<line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="#5b6f96" stroke-width="1.5"/><line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="#5b6f96" stroke-width="1.5"/>${angleSvg}${curves}${legend}</svg></figure>`;
+}
+
 // ---- Export: printable standalone HTML (all user text escaped) ----
 // Drawings render as inline SVG on the same 960x540 stage the canvas uses,
 // so normalised 0..1 points and stroke widths replay exactly. Eraser strokes
@@ -157,6 +342,16 @@ export function slideDrawingSvg(slide) {
     const color = s.eraser ? BOARD_BG : safeStrokeColor(s.color);
     const width = safeStrokeWidth(s.eraser ? safeStrokeWidth(s.width) * 4 : s.width);
     const pts = s.points.map((p) => [(clamp01(p?.x) * EXPORT_W).toFixed(1), (clamp01(p?.y) * EXPORT_H).toFixed(1)]);
+    if (pts.length >= 2 && s.shape === 'rect') {
+      const [x1, y1] = pts[0].map(Number), [x2, y2] = pts[pts.length - 1].map(Number);
+      return `<rect x="${Math.min(x1, x2)}" y="${Math.min(y1, y2)}" width="${Math.abs(x2 - x1)}" height="${Math.abs(y2 - y1)}" fill="none" stroke="${color}" stroke-width="${width}"/>`;
+    }
+    if (pts.length >= 2 && s.shape === 'circle') {
+      const [x1, y1] = pts[0].map(Number), [x2, y2] = pts[pts.length - 1].map(Number);
+      return `<ellipse cx="${((x1 + x2) / 2).toFixed(1)}" cy="${((y1 + y2) / 2).toFixed(1)}" rx="${(Math.abs(x2 - x1) / 2).toFixed(1)}" ry="${(Math.abs(y2 - y1) / 2).toFixed(1)}" fill="none" stroke="${color}" stroke-width="${width}"/>`;
+    }
+    if (pts.length >= 2 && s.shape === 'line')
+      return `<line x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[pts.length - 1][0]}" y2="${pts[pts.length - 1][1]}" stroke="${color}" stroke-width="${width}" stroke-linecap="round"/>`;
     if (pts.length === 1)
       return `<circle cx="${pts[0][0]}" cy="${pts[0][1]}" r="${(width / 2).toFixed(1)}" fill="${color}"/>`;
     return `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -170,6 +365,7 @@ export function exportBoardHtml(board) {
       <h2>${escapeHtml(s.title)}</h2>
       ${s.body ? `<p>${escapeHtml(s.body)}</p>` : ''}
       ${s.bullets.length ? `<ul>${s.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
+      ${s.kind === 'graph' ? slideGraphSvg(s) : ''}
       ${slideDrawingSvg(s)}
     </section>`).join('');
   return `<!doctype html>

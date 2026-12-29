@@ -4,12 +4,17 @@ A carryable smart board as software: create presentation boards, draw
 freehand on every slide, and present fullscreen on any screen, projector or
 phone. English-only UI. Colour identity: deep ink navy + amber.
 
-**Status: Day 3 of 4 (28 Dec 2026). Live at
+**Status: Day 4 of 4 COMPLETE (29 Dec 2026). Live at
 https://pocketboard.shahzamaniqbal-studio.workers.dev — Worker + D1 +
 Firebase bindings deployed, workers.dev toggle on, health verified
-(`db: true`, `firebase: true`). Day 3: export drawings rendered as inline
-SVG, empty-states audit, mobile (390px) overflow fix. Full QA gate is the
-Day 4 job; not yet claimed.**
+(`db: true`, `firebase: true`). Day 4 answered the owner's quality
+criticism ("only one page, repeated erasing"): pages are now first-class
+(board pages + graph pages, "add a new page instead of erasing"), graph
+pages plot sin/cos/tan and any typed function of x with a/b sliders
+(Desmos-style) plus a unit-circle angle tool (degrees/radians, quadrant,
+sin/cos/tan), and the whiteboard gained line/rectangle/circle shape
+tools (Excalidraw-style). Local logo/favicon applied (Sketchly skipped,
+06:00 phone-approval rule). See COMPLETION-REPORT-2026-12-29.md.**
 
 ## Run it
 
@@ -25,7 +30,7 @@ node scripts/test-worker.mjs   # Worker API tests vs in-memory fake D1
 Headless QA (needs `playwright-core` + a Chromium; run preview first):
 `node scripts/headless-qa.mjs` — Day 3 run: 24/24 passed.
 
-## What works (Day 1 core + Day 2 wiring + Day 3 polish)
+## What works (Day 1 core + Day 2 wiring + Day 3 polish + Day 4 graph pages)
 
 - Real URL routing (react-router): `/`, `/login`, `/signup`, `/dashboard`,
   `/boards`, `/board/:id`, `/board/:id/present`, `/settings`. No hash
@@ -42,9 +47,18 @@ Headless QA (needs `playwright-core` + a Chromium; run preview first):
   Google + Email/Password, fill `.env`, add the deployed domain to Firebase
   authorized domains.
 - Boards library: create, search, duplicate, delete (confirm dialog).
-- Slide editor: title/body/bullets, add/duplicate/delete/reorder slides,
-  per-slide freehand whiteboard (pen colours, width, eraser, undo, clear;
-  mouse + touch; strokes stored normalised 0–1 so any screen replays them).
+- Page editor: title/body/bullets, add board page / add graph page,
+  duplicate/delete/reorder pages, per-page whiteboard (pen, straight
+  line, rectangle, circle, eraser, undo, clear; mouse + touch; strokes
+  stored normalised 0–1 so any screen replays them).
+- Graph pages: up to 8 functions of x per page (presets sin/cos/tan/
+  a*sin(b*x)/x^2/4/sqrt(abs(x)) or typed, e.g. `2*sin(x)+cos(2*x)`),
+  safe hand-written expression parser (no eval; unknown names rejected
+  with an honest error), a/b sliders, show/hide/remove per function,
+  tan asymptotes break cleanly, unit-circle angle tool 0–360 degrees
+  with radians/quadrant/sin/cos/tan readout (tan 90 = undefined).
+  Graph pages render in Present mode and in the printable HTML export
+  as inline SVG; shape strokes export as real line/rect/ellipse SVG.
 - Present mode: fullscreen button, ←/→ arrow keys, slide counter, drawings
   rendered on the slide.
 - Export: printable standalone HTML per board (browser Print → PDF) with
@@ -91,6 +105,20 @@ to Firebase authorized domains, GitHub `Shahzaman-123/pocketboard` pushed.
 Live: https://pocketboard.shahzamaniqbal-studio.workers.dev
 
 ## QA evidence
+
+Day 4 (29 Dec 2026):
+
+- `npm run verify` — **130 passed, 0 failed** (Day 3's 93 plus graph/angle/
+  shape checks: sin/cos/a-b sliders/implicit multiply/power/sqrt values,
+  bad functions rejected incl. injection attempts, tan asymptote breaks,
+  angle quadrants and tan-90 undefined, graph caps/clamps, graph + shape
+  SVG export escaping, worker graph validation).
+- `node scripts/test-worker.mjs` — **45 passed, 0 failed**.
+- `npm run build` — succeeds; JS 387.26 KB / gzip 105.86 KB, CSS 6.32 KB.
+- Headless Chromium against `vite preview` — **31/31**, console clean
+  (Day 3's 24 plus rectangle shape, graph page render, angle 45 sin/cos/
+  tan readout, preset add, typed function, bad-function error, angle 90
+  tan undefined). Graph page also screenshot-checked visually.
 
 Day 3 (28 Dec 2026):
 
@@ -147,9 +175,14 @@ session, create/draw/present, backup, assistant, sign-out/in).
 - Groq live path untested (needs owner's own key; offline path tested).
 - No staff invites/sharing yet; viewer role is account isolation only.
 
-## Day 4 plan
+## Next (post-cycle, owner-ordered)
 
-- **Day 4:** Full QA gate re-run on the live URL (deep-route refresh,
-  session, CRUD by use, numbers reconcile, console clean, secrets scan),
-  live Google sign-in test, cross-account isolation test on the live API,
-  Sketchly logo + favicon, completion report with live links.
+- Live account QA once the owner's own account exists (first account =
+  owner, so no QA account was created): live signup/session/board-sync,
+  Google popup, cross-account isolation on the live API.
+- Beat-Excalidraw backlog from the 28 Dec research: infinite canvas with
+  pan/zoom, text boxes on canvas, image insert, collaboration. Desmos
+  backlog: tables of values, points of interest (max/min/intersections),
+  polar/parametric. China smart-board features (split-screen dual app,
+  wireless casting, AI handwriting-to-text) need hardware/native layers
+  beyond this web build.

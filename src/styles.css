@@ -90,3 +90,10 @@ input,textarea{width:100%;margin-top:6px;padding:11px 12px;border-radius:10px;bo
   .card h3,.list li a{overflow-wrap:anywhere}
 }
 @media print{.topbar,footer,.assistant{display:none}}
+
+.brand-logo{width:34px;height:34px;vertical-align:-9px}
+.kind-badge{font-size:11px;color:var(--amber);border:1px solid var(--amber-dark);border-radius:99px;padding:1px 7px;vertical-align:2px}
+.graph-svg{width:100%;height:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--ink2)}
+.graph-fn input{min-width:180px}
+.inline-error{padding:6px 10px}
+.slides .btn.wide{margin-bottom:8px}

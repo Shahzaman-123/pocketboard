@@ -47,6 +47,13 @@ export function validateBoardPayload(body) {
     if (s.body != null && (typeof s.body !== 'string' || s.body.length > 4000)) return { error: 'Slide body is too long.' };
     if (s.bullets != null && (!Array.isArray(s.bullets) || s.bullets.length > 30)) return { error: 'A slide can have at most 30 bullets.' };
     if (s.strokes != null && (!Array.isArray(s.strokes) || s.strokes.length > 2000)) return { error: 'Too many whiteboard strokes on a slide.' };
+    if (s.kind != null && s.kind !== 'board' && s.kind !== 'graph') return { error: 'Page kind must be board or graph.' };
+    if (s.graph != null) {
+      const fns = s.graph.functions;
+      if (fns != null && (!Array.isArray(fns) || fns.length > 8 || fns.some((f) => typeof f?.expr !== 'string' || f.expr.length > 120)))
+        return { error: 'A graph page can have at most 8 functions of 120 characters.' };
+      if (s.graph.angle != null && !Number.isFinite(Number(s.graph.angle))) return { error: 'Graph angle must be a number.' };
+    }
   }
   return { value: { title, description, slides } };
 }
